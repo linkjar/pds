@@ -4,7 +4,7 @@
 # PDS beyond its own client key. It is public: put it behind the TLS proxy
 # under its own host name.
 
-FROM rust:1.99.0-slim-trixie AS build
+FROM rust:1.100.1-slim-trixie AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates

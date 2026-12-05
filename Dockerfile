@@ -7,7 +7,7 @@
 
 # The image tag is the toolchain pin: rust-toolchain.toml follows "stable"
 # and .dockerignore keeps it out of the build context.
-FROM rust:1.99.0-slim-trixie AS build
+FROM rust:1.100.1-slim-trixie AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates

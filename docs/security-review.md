@@ -21,6 +21,8 @@ Changes are on `codex/security-import-hardening` in the isolated `linkjar-pds-se
 
 The Caddy pin addresses the affected version range in [GHSA-8qx7-j2v2-x6q5](https://github.com/caddyserver/caddy/security/advisories/GHSA-8qx7-j2v2-x6q5). The selected version is documented in the [2.11.7 release](https://github.com/caddyserver/caddy/releases/tag/v2.11.7).
 
+Follow-up, 2026-12-05: both pins moved to Caddy 2.11.9. The [2.11.8 release](https://github.com/caddyserver/caddy/releases/tag/v2.11.8) completes the fix for GHSA-8qx7-j2v2-x6q5 on 1xx responses and `copy_response_headers`. `caddy validate` accepts the Compose template's configuration on the pinned 2.11.9 image, and `caddy adapt` accepts the parity stack's.
+
 ## Performance
 
 Added `record_blob_record_uri_idx(recordUri)`. New stores create it; existing actor stores add it on their first writable open. Reference migration entries are unchanged.

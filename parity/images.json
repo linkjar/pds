@@ -16,22 +16,22 @@
   },
   "mail": {
     "image": "axllent/mailpit",
-    "tag": "v1.27",
-    "digest": "sha256:e22dce5b36f93c77082e204a3942fb6b283b7896e057458400a4c88344c3df68"
+    "tag": "v1.34",
+    "digest": "sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d"
   },
   "edge": {
     "image": "caddy",
-    "tag": "2.11.7-alpine",
-    "digest": "sha256:d8542f48d34a9cf4e4c11a478865229840e87e4c96ea3f439101f31a5d35f75f"
+    "tag": "2.11.9-alpine",
+    "digest": "sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
   },
   "s3": {
     "image": "versity/versitygw",
-    "tag": "v1.8.0",
-    "digest": "sha256:30292fc2eeacc67a36993b01f7a7a5e3361a19cced0e80c1d71cfa2a4b0a2499"
+    "tag": "v1.11.0",
+    "digest": "sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5"
   },
   "plcDatabase": {
     "image": "postgres",
-    "tag": "17.6-alpine",
-    "digest": "sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94"
+    "tag": "17.12-alpine",
+    "digest": "sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73"
   }
 }
