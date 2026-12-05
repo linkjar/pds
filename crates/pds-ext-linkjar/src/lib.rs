@@ -94,6 +94,10 @@ impl Profile for Linkjar {
         true
     }
 
+    fn sets_passwords(&self) -> bool {
+        true
+    }
+
     fn grants_operator_roles(&self) -> bool {
         true
     }

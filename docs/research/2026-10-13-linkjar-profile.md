@@ -87,7 +87,8 @@ because the Candidate stands in for the production build.
 ## 5. What is not built
 
 1. Setting a password from the account page. An account that an identity
-   created gets a password through the reset mail.
+   created gets a password through the reset mail. (Built on 2026-12-05:
+   SPEC §13.6.)
 2. Operator roles (SPEC §13.4). They belong to the ops listener of unit 9.
 3. The reactivation step for a deactivated account in a provider flow. It
    gets the consent page, and the authorization then answers

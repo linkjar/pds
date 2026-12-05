@@ -31,6 +31,10 @@ The profile LinkJar runs on its own hosts. It adds:
 - An account page at `/account` with the sign-in methods, the sessions and
   the devices of an account, and a receipt of the sign-up that the LinkJar
   apps read.
+- A page that sets the password of an account, linked from its sign-in
+  methods. An account that signed up with a provider has no password; with
+  one, it can unlink the provider. The page mails a code to the account's
+  address first, so it needs [email](/configure/email/).
 - LinkJar's mail templates, with a text alternative and no tracking.
 - hCaptcha on the sign-up page when `PDS_HCAPTCHA_SITE_KEY`,
   `PDS_HCAPTCHA_SECRET_KEY` and `PDS_HCAPTCHA_TOKEN_SALT` are set. With

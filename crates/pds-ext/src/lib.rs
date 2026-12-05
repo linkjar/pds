@@ -179,6 +179,13 @@ pub trait Profile: Send + Sync + Debug {
         false
     }
 
+    /// Whether the account page has a page that sets the password of an
+    /// account (§12.5): for an account that an identity created, the
+    /// second sign-in method that lets it unlink the identity.
+    fn sets_passwords(&self) -> bool {
+        false
+    }
+
     /// The identity providers a person can sign in with (§12.3).
     fn providers(&self) -> Vec<ProviderInfo> {
         Vec::new()

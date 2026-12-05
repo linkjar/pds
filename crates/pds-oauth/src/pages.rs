@@ -13,6 +13,10 @@ use std::fmt::Write;
 
 use crate::theme::{FONT_FACE, RULES, TOKENS};
 
+mod password;
+
+pub use password::{SetPassword, password_code, password_set};
+
 /// Escapes text for HTML content and for a quoted attribute.
 pub fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -829,6 +833,9 @@ pub struct MethodLine {
 pub struct Methods {
     /// Whether the account has a password.
     pub has_password: bool,
+    /// Whether the account sets its password on a page of its own, which
+    /// the password row links to.
+    pub password_page: bool,
     /// The identities that are linked.
     pub linked: Vec<MethodLine>,
     /// The providers the account can link: the name in the path and the
@@ -982,6 +989,19 @@ fn account_overview(account: &Account<'_>, name: &str) -> String {
 fn account_methods(account: &Account<'_>) -> String {
     let methods = account.methods;
     let key = icon(ICON_KEY);
+    let password_page = if methods.password_page {
+        format!(
+            "<a class=\"lj-row-action\" href=\"/account/{}/password\">{}</a>",
+            escape(account.did),
+            if methods.has_password {
+                "Change password"
+            } else {
+                "Set a password"
+            }
+        )
+    } else {
+        String::new()
+    };
     let mut rows = row(
         &key,
         &format!(
@@ -992,7 +1012,7 @@ fn account_methods(account: &Account<'_>) -> String {
                 "No password is set."
             }
         ),
-        "",
+        &password_page,
     );
     for method in &methods.linked {
         let disabled = if methods.can_unlink { "" } else { " disabled" };
@@ -1421,6 +1441,7 @@ mod tests {
     fn the_account_page_offers_links_and_keeps_the_last_method() {
         let mut methods = Methods {
             has_password: false,
+            password_page: true,
             linked: vec![MethodLine {
                 provider: "google".to_owned(),
                 label: "Google".to_owned(),
@@ -1442,6 +1463,9 @@ mod tests {
         assert!(page.contains("This is your only sign-in method."));
         assert!(page.contains("<span>Signing in</span><strong>Google</strong>"));
         assert!(page.contains("<small>No password is set.</small>"));
+        assert!(page.contains(
+            "<a class=\"lj-row-action\" href=\"/account/did:plc:abc/password\">Set a password</a>"
+        ));
         assert!(page.contains("<script nonce=\"n\">(function(){if(!('IntersectionObserver'"));
         assert!(!page.contains("role=\"alert\""));
         methods.can_unlink = true;
@@ -1452,6 +1476,9 @@ mod tests {
         );
         assert!(page.contains("<p class=\"lj-toast\" role=\"alert\">x</p>"));
         assert!(page.contains("<strong>Google and a password</strong>"));
+        assert!(page.contains("/password\">Change password</a>"));
+        methods.password_page = false;
+        assert!(!account_home(SHELL, &account(&methods, None)).contains("/password\""));
         assert!(!page.contains("This is your only sign-in method."));
         let list = account_list(SHELL, &[("did:plc:abc".to_owned(), "a.test".to_owned())]);
         assert!(list.contains("href=\"/account/did:plc:abc/manage\""));

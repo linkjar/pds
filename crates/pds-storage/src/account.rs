@@ -663,6 +663,36 @@ impl AccountDb {
         epoch: &str,
         notice: Option<(&str, i64)>,
     ) -> Result<(), StorageError> {
+        self.change_password(did, hash, epoch, notice, None)
+    }
+
+    /// Gives an account the password that its owner set on the account
+    /// page, on the device `device`. It ends what
+    /// [`AccountDb::update_password`] ends, with two exceptions. The
+    /// device stays signed in, and the linked identities stay: the owner
+    /// is at the account and proved it, so nobody is locked out of it.
+    pub fn set_password(
+        &mut self,
+        did: &str,
+        hash: &str,
+        epoch: &str,
+        device: &str,
+        notice: Option<(&str, i64)>,
+    ) -> Result<(), StorageError> {
+        self.change_password(did, hash, epoch, notice, Some(device))
+    }
+
+    /// The change of a password. `owner_device` is the device of an owner
+    /// who set the password on the account page; without one the change
+    /// is a recovery.
+    fn change_password(
+        &mut self,
+        did: &str,
+        hash: &str,
+        epoch: &str,
+        notice: Option<(&str, i64)>,
+        owner_device: Option<&str>,
+    ) -> Result<(), StorageError> {
         let lock = self.lock_account(did)?;
         let txn = &lock.db.conn;
         // A profile that mails notices of sign-in changes gets one in the
@@ -687,13 +717,19 @@ impl AccountDb {
             [did],
         )?;
         txn.execute(r#"delete from "token" where "did" = ?1"#, [did])?;
-        txn.execute(r#"delete from "account_device" where "did" = ?1"#, [did])?;
+        match owner_device {
+            Some(device) => txn.execute(
+                r#"delete from "account_device" where "did" = ?1 and "deviceId" != ?2"#,
+                [did, device],
+            )?,
+            None => txn.execute(r#"delete from "account_device" where "did" = ?1"#, [did])?,
+        };
         txn.execute(r#"delete from "authorized_client" where "did" = ?1"#, [did])?;
         txn.execute(r#"delete from "app_password" where "did" = ?1"#, [did])?;
         txn.execute(r#"delete from "email_token" where "did" = ?1"#, [did])?;
         txn.execute(r#"delete from "refresh_token" where "did" = ?1"#, [did])?;
         // Only the `linkjar` profile has linked identities.
-        if txn.table_exists("external_identity")? {
+        if owner_device.is_none() && txn.table_exists("external_identity")? {
             txn.execute(r#"delete from "external_identity" where "did" = ?1"#, [did])?;
         }
         lock.commit()?;

@@ -449,6 +449,10 @@ and no rate-limit header is set. Client IP comes
 from the configured trusted-proxy policy, never from an unverified header.
 Rate limits apply to proxied requests too.
 
+The two forms that set a password on the account page (§13.6) are not at
+the pin. They spend the points of `server.requestPasswordReset` and of
+`server.resetPassword`, in the same buckets as the two methods.
+
 ### 4.4 Proxying
 
 Requests for methods the Candidate does not serve locally are forwarded as the
@@ -527,6 +531,9 @@ its first item.
   New legacy tokens carry `pdsCredentialEpoch`; after recovery, access and
   refresh tokens must match the account's recorded epoch. Reference tokens
   without that claim remain valid only until the account first recovers.
+- A password that the owner sets on the account page (§13.6) does the same
+  in one transaction, with two exceptions: the device that set it stays
+  signed in, and the linked identity-provider sign-ins stay.
 - The epoch lives in the shared account database (§8.2). Credential checks
   and session creation are serialized with recovery, so an in-flight login
   cannot restore a session using the old password. Member hosts check current
@@ -1431,7 +1438,10 @@ allowance, well-known only, writes continue.
 
 Account-page listing of methods, link and unlink with
 `can_unlink(tx, did, method)` enforcing that an account keeps at least one
-usable method. Stock: password only.
+usable method. A profile MAY let the owner set the password on the account
+page, so that an account without one gets a second method (§13.6); a
+password that is set counts as a usable method. Stock: password only, and
+no page that sets it.
 
 ### 12.6 Notices
 
@@ -1549,11 +1559,59 @@ gives the evidence.
   last step and the server asks hCaptcha before it creates anything. The
   legacy `createAccount` is closed to new accounts.
 - The account pages are `/account`, which lists the accounts that are
-  signed in on the device, and `/account/<did>/manage`, which has the
-  sign-in methods, the sessions and the devices.
-- **Not built:** setting a password from the account page; operator roles
+  signed in on the device, `/account/<did>/manage`, which has the
+  sign-in methods, the sessions and the devices, and
+  `/account/<did>/password`, which sets the password of the account
+  (§13.6, built on 2026-12-05).
+- **Not built:** operator roles
   (§13.4, with unit 9); the reactivation step of a deactivated account in
   a provider flow; the explicit-slur check on a suggested handle.
+
+### 13.6 A password from the account page
+
+An account that an identity provider created has no password (the
+`!external-identity` sentinel of patch 099). Its owner sets one on the
+account page, and an account that has a password changes it the same way.
+The patch stack has no such page; it is the Candidate's own, in this
+profile only. Under `stock` the three routes below are not routes: they
+answer 404.
+
+- `GET /account/<did>/password` is the page. The row "Password" of the
+  sign-in methods links to it. It loads as every account page does
+  (§11.5), for an account that signed in on the device within the last
+  seven days; for another account it redirects to `/account`.
+- `POST /account/password/code` mails a code to the address of the
+  account. The code is the email token of a password reset (§10.3): one
+  for an account at a time, ten characters, valid for 15 minutes, and the
+  mail is the reset-password mail of §12.7. A code that
+  `requestPasswordReset` mailed is good on the page, and the code of the
+  page is good for `resetPassword`.
+- `POST /account/password` takes `code`, `password` and `passwordConfirm`.
+  The server MUST NOT set a password on the session alone: it sets one
+  only when the code is the account's, is of this kind and is not older
+  than 15 minutes. It checks the code again, and that the device is still
+  signed in to the account, in the transaction of the change. A code is
+  good once.
+- Both forms carry the token of the device and pass the `Origin` and
+  `Sec-Fetch-Site` checks of the other account forms (§11.5).
+- The password follows the rule of the sign-up page (§11.4): at least 8
+  characters, at most 256 bytes, typed twice. A password that is refused
+  does not use up the code. The hash is the one of §5.2.
+- The limits are the ones of a reset (§4.3), in the same buckets: 15 codes
+  an hour and 50 a day for an address, and 50 attempts in five minutes.
+- The change does what a password reset does (§5.1), in one transaction:
+  it records a credential epoch and ends the legacy sessions, the OAuth
+  sessions, the pending authorizations, the client grants, the app
+  passwords, the outstanding email tokens and the sign-ins that other
+  devices remember. Two things stay, because the owner is at the account
+  and nobody recovers it: the sign-in of the device that set the password,
+  and the linked identities. The owner can then unlink the last identity
+  (§12.5).
+- The notice `password-set` (§12.6) is written in the transaction of the
+  change, for the address the account has at that moment.
+- The audit log (§20.1) gets `signin.password.code` when a code is mailed
+  and `signin.password` when the password is set, each with the account,
+  the device and the credential kind `page`.
 
 ## 14. Operations
 
