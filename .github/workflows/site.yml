@@ -32,10 +32,10 @@ jobs:
           persist-credentials: false
           # The "last updated" dates come from the git history.
           fetch-depth: 0
-      - uses: actions/setup-node@94196ee1d15439c1b6651cd87ef14e88ec435966
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - run: npm install --global pnpm@12.4.1
+      - run: npm install --global pnpm@12.26.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - run: pnpm test
