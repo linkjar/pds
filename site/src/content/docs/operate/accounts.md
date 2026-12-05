@@ -69,7 +69,10 @@ effect on the next request there too.
 
 In the `linkjar` [profile](/configure/profiles/), a person who is signed
 in on the account page sets or changes the password there, with a code
-that the server mails to the account's address. It revokes the same
+that the server mails to the account's address. The account must be
+active: a deactivated account sets no password on the page until it is
+activated again, and an account that is taken down does not get to the
+page. It revokes the same
 things, with two exceptions: the browser that made the change stays signed
 in on the account page, with a new session cookie, and the linked sign-in
 providers stay linked. The page names them, and so does the mail that

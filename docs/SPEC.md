@@ -1582,6 +1582,17 @@ answer 404.
   sign-in methods links to it. It loads as every account page does
   (§11.5), for an account that signed in on the device within the last
   seven days; for another account it redirects to `/account`.
+- The page and its two forms are for an active account (owner's decision
+  of 2026-12-05). For a deactivated account that the device remembers,
+  the page and both forms answer as for an account that is not signed in
+  on the device: a redirect to `/account`. No code is mailed and nothing
+  changes, also with a valid code that `requestPasswordReset` mailed, and
+  the row "Password" has no link. The transaction of the change checks
+  again that the account is active. The other account pages stay open to
+  a deactivated account, and `resetPassword` stays open to it as at the
+  pin. Once the account is active again, it uses the page. A device holds
+  no session of an account that is taken down, so the page is closed to
+  it as well.
 - `POST /account/password/code` mails a code to the address of the
   account. The code is the email token of a password reset (§10.3): one
   for an account at a time, ten characters, valid for 15 minutes, and the

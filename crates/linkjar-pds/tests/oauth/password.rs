@@ -23,10 +23,14 @@ fn accounts(server: &Server) -> rusqlite::Connection {
 }
 
 fn stored_password(server: &Server) -> String {
+    stored_password_of(server, ALICE)
+}
+
+fn stored_password_of(server: &Server, did: &str) -> String {
     accounts(server)
         .query_row(
             r#"select "passwordScrypt" from "account" where "did" = ?1"#,
-            [ALICE],
+            [did],
             |row| row.get(0),
         )
         .unwrap()
@@ -45,11 +49,15 @@ fn count(server: &Server, table: &str) -> i64 {
 /// The code that the mail carries. The fixture has no mail service, so
 /// the test reads the code where the server keeps it.
 fn mailed_code(server: &Server) -> Option<String> {
+    mailed_code_of(server, ALICE)
+}
+
+fn mailed_code_of(server: &Server, did: &str) -> Option<String> {
     use rusqlite::OptionalExtension as _;
     accounts(server)
         .query_row(
             r#"select "token" from "email_token" where "did" = ?1 and "purpose" = 'reset_password'"#,
-            [ALICE],
+            [did],
             |row| row.get(0),
         )
         .optional()
@@ -1163,6 +1171,174 @@ async fn a_taken_down_account_does_not_get_to_the_page() {
         })
         .unwrap();
     assert_eq!(codes, 0);
+}
+
+/// The owner decided on 2026-12-05 that a deactivated account sets no
+/// password on the page. The other account pages stay open to it.
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::too_many_lines)] // one end-to-end protocol scenario
+async fn a_deactivated_account_sets_no_password_until_it_is_active_again() {
+    let dana = common::DANA;
+    let (mut server, _, csrf) = signed_in_with_google(&[]).await;
+    // The device remembers dana, who is deactivated, as it remembers alice.
+    let now = pds_types::iso_millis(linkjar_pds::serve::now_ms());
+    let remembered = accounts(&server)
+        .execute(
+            r#"insert into "account_device" ("did", "deviceId", "createdAt", "updatedAt") select ?1, "deviceId", ?2, ?2 from "account_device" where "did" = ?3"#,
+            [dana, now.as_str(), ALICE],
+        )
+        .unwrap();
+    assert_eq!(remembered, 1);
+    let before = stored_password_of(&server, dana);
+    let get = reqwest::Method::GET;
+    let manage = format!("/account/{dana}/manage");
+    let page_path = format!("/account/{dana}/password");
+    let code_form = format!("{page_path}?view=code");
+    let ask = [("csrf", csrf.as_str()), ("did", dana)];
+
+    // Her account page is open, without the way to the password page.
+    let page = server.send(get.clone(), &manage, None, &[]).await;
+    assert_eq!(page.status, 200, "{}", page.text);
+    assert!(page.text.contains("<h2>Sign-in methods</h2>"));
+    assert!(!page.text.contains("/password\""), "{}", page.text);
+
+    // The page answers as for an account that is not signed in.
+    for path in [&page_path, &code_form] {
+        let closed = server.send(get.clone(), path, None, &[]).await;
+        assert_eq!(
+            (closed.status, closed.header("location")),
+            (303, Some("/account")),
+            "{path}: {}",
+            closed.text
+        );
+    }
+    // No code is mailed.
+    let asked = post(&mut server, "/account/password/code", &ask).await;
+    assert_eq!(
+        (asked.status, asked.header("location")),
+        (303, Some("/account")),
+        "{}",
+        asked.text
+    );
+    assert_eq!(mailed_code_of(&server, dana), None);
+
+    // A code of a reset, which the API mails to a deactivated account
+    // too, sets nothing on the page.
+    let reset = server
+        .json_post(
+            "com.atproto.server.requestPasswordReset",
+            &json!({"email": "dana@example.com"}),
+        )
+        .await;
+    assert_eq!(reset.status, 200, "{}", reset.text);
+    let code = mailed_code_of(&server, dana).unwrap();
+    let form = [
+        ("csrf", csrf.as_str()),
+        ("did", dana),
+        ("code", code.as_str()),
+        ("password", NEW_PASSWORD),
+        ("passwordConfirm", NEW_PASSWORD),
+    ];
+    let refused = post(&mut server, "/account/password", &form).await;
+    assert_eq!(
+        (refused.status, refused.header("location")),
+        (303, Some("/account")),
+        "{}",
+        refused.text
+    );
+    assert_eq!(stored_password_of(&server, dana), before);
+    assert_eq!(mailed_code_of(&server, dana), Some(code.clone()));
+    let notices: i64 = accounts(&server)
+        .query_row(
+            r#"select count(*) from "sign_in_notice" where "did" = ?1"#,
+            [dana],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(notices, 0);
+    assert!(
+        audit_entries(&server)
+            .iter()
+            .all(|entry| !(entry.actor == dana && entry.action.starts_with("signin.password"))),
+    );
+
+    // Active again, the same account uses the page, with the same code.
+    let activated = accounts(&server)
+        .execute(
+            r#"update "actor" set "deactivatedAt" = null, "deleteAfter" = null where "did" = ?1"#,
+            [dana],
+        )
+        .unwrap();
+    assert_eq!(activated, 1);
+    let page = server.send(get.clone(), &manage, None, &[]).await;
+    assert!(
+        page.text.contains(&format!(
+            "href=\"/account/{dana}/password\">Change password</a>"
+        )),
+        "{}",
+        page.text
+    );
+    let open = server.send(get, &code_form, None, &[]).await;
+    assert_eq!(open.status, 200, "{}", open.text);
+    assert!(open.text.contains("name=\"code\""));
+    let set = post(&mut server, "/account/password", &form).await;
+    assert_eq!(
+        (set.status, set.header("location")),
+        (303, Some(manage.as_str())),
+        "{}",
+        set.text
+    );
+    assert_ne!(stored_password_of(&server, dana), before);
+    let signed_in = server
+        .json_post(
+            "com.atproto.server.createSession",
+            &json!({"identifier": dana, "password": NEW_PASSWORD}),
+        )
+        .await;
+    assert_eq!(signed_in.status, 200, "{}", signed_in.text);
+    assert_eq!(signed_in.json()["did"], dana);
+}
+
+/// An account can be deactivated while the password is hashed. The
+/// transaction of the change looks again.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_change_checks_that_the_account_is_active_again_in_its_transaction() {
+    let (
+        Signed {
+            mut server, csrf, ..
+        },
+        hook,
+    ) = hooked().await;
+    let code = request_code(&mut server, &csrf).await;
+    let db = accounts(&server);
+    arm(&hook, move || {
+        let deactivated = db
+            .execute(
+                r#"update "actor" set "deactivatedAt" = '2026-12-05T00:00:00.000Z' where "did" = ?1"#,
+                [ALICE],
+            )
+            .unwrap();
+        assert_eq!(deactivated, 1);
+    });
+    let set = post(
+        &mut server,
+        "/account/password",
+        &set_form(&csrf, &code, NEW_PASSWORD),
+    )
+    .await;
+    assert!(
+        hook.lock().unwrap().is_none(),
+        "the request did not get to the hash"
+    );
+    assert_eq!(
+        (set.status, set.header("location")),
+        (303, Some("/account")),
+        "{}",
+        set.text
+    );
+    assert_eq!(stored_password(&server), NO_PASSWORD);
+    assert_eq!(count(&server, "sign_in_notice"), 0);
+    assert_eq!(mailed_code(&server), Some(code), "the code was not used");
 }
 
 /// A code that cannot be mailed is not announced as sent.

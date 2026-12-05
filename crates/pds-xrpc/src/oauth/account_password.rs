@@ -15,6 +15,9 @@
 //! that made it stays signed in, and the linked identities stay. The
 //! device gets another session identifier, so a copy of its cookie is
 //! signed out. The pages name the identities that stay.
+//!
+//! The pages are for an active account. A deactivated account that a
+//! device remembers has the other account pages, and not these.
 
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -57,6 +60,20 @@ const ATTEMPTS_ON_AN_ACCOUNT: Limit = of_route("account.password-0", 300, 50);
 /// paths are not routes of the server.
 pub(super) fn offered(state: &AppState) -> bool {
     state.config().profile.sets_passwords()
+}
+
+/// Whether the pages are open to the account: the profile has them, and
+/// the account is active. A deactivated account sets no password here
+/// (SPEC §13.6); a device holds no session of one that is taken down.
+pub(super) async fn open_to(state: &AppState, did: &str) -> Result<bool, OAuthError> {
+    if !offered(state) {
+        return Ok(false);
+    }
+    let did = did.to_owned();
+    account_snapshot(state, move |db| {
+        Ok(db.actor(&did, Availability::ACTIVE)?.is_some())
+    })
+    .await
 }
 
 /// The account of the path of the page, `/account/<did>/password`.
@@ -119,12 +136,17 @@ async fn render(
     Ok(html(status, &nonce, &owner.device.cookies, body))
 }
 
-/// `GET /account/<did>/password`. `view=code` is the second page.
+/// `GET /account/<did>/password`. `view=code` is the second page. An
+/// account that is not active gets the answer of one that is not signed
+/// in on the device.
 pub(super) async fn page(
     state: &AppState,
     owner: Owner<'_>,
     query: Option<&str>,
 ) -> Result<Response, OAuthError> {
+    if !open_to(state, owner.did).await? {
+        return Ok(super::account::back(&owner.device.cookies));
+    }
     let has_code = url::form_urlencoded::parse(query.unwrap_or_default().as_bytes())
         .any(|(name, value)| name == "view" && value == "code");
     let step = if has_code { Step::Set } else { Step::Code };
@@ -212,8 +234,9 @@ async fn send_code(state: &AppState, owner: Owner<'_>) -> Result<Response, OAuth
 /// What the transaction of the change did.
 enum Outcome {
     Set,
-    /// The device is no longer signed in to the account.
-    SignedOut,
+    /// The device is no longer signed in to the account, or the account
+    /// is no longer active.
+    Closed,
 }
 
 /// What the form of the change carries, and the session identifier the
@@ -264,14 +287,15 @@ async fn change(state: AppState, change: Change) -> Result<Outcome, XrpcError> {
             let now_ms = state.now_ms();
             writes.with_accounts(|db| {
                 db.with_account_lock(&did, |db| {
-                    // The session may have ended, and the code may have
-                    // been used, while the password was hashed.
+                    // The session may have ended, the account may have
+                    // been deactivated, and the code may have been used,
+                    // while the password was hashed.
                     let signed_in = db.device_accounts(&device_id)?.iter().any(|remembered| {
                         remembered.did == did
                             && now_ms - millis(&remembered.updated_at) <= AUTHENTICATION_MAX_AGE_MS
                     });
-                    if !signed_in {
-                        return Ok(Outcome::SignedOut);
+                    if !signed_in || db.actor(&did, Availability::ACTIVE)?.is_none() {
+                        return Ok(Outcome::Closed);
                     }
                     valid_token_in(db, now_ms, PURPOSE, &code, Some(&did))?;
                     db.set_password(
@@ -342,7 +366,7 @@ async fn set(state: &AppState, owner: Owner<'_>, fields: &Fields) -> Result<Resp
                 &device_cookies(state, &owner.device.id, &session),
             ));
         }
-        Ok(Outcome::SignedOut) => return Ok(super::account::back(&owner.device.cookies)),
+        Ok(Outcome::Closed) => return Ok(super::account::back(&owner.device.cookies)),
         Err(error) if error.error == "InvalidToken" => {
             "The code is not the one we sent. Check it, or send a new code."
         }
@@ -362,13 +386,17 @@ async fn set(state: &AppState, owner: Owner<'_>, fields: &Fields) -> Result<Resp
 
 /// `POST /account/password/code` and `POST /account/password`, for an
 /// account that is signed in on the device and a form that carries the
-/// token of the device.
+/// token of the device. An account that is not active gets the answer of
+/// one that is not signed in: no code is mailed and nothing changes.
 pub(super) async fn post(
     state: &AppState,
     owner: Owner<'_>,
     path: &str,
     fields: &Fields,
 ) -> Result<Response, OAuthError> {
+    if !open_to(state, owner.did).await? {
+        return Ok(super::account::back(&owner.device.cookies));
+    }
     if path == CODE_PATH {
         send_code(state, owner).await
     } else {

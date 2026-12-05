@@ -59,7 +59,7 @@ pub(super) async fn signed_in(
 /// are linked, and the providers it can link.
 async fn methods(state: &AppState, did: &str) -> Result<Methods, OAuthError> {
     let providers = state.config().profile.providers();
-    let password_page = account_password::offered(state);
+    let password_page = account_password::open_to(state, did).await?;
     if providers.is_empty() {
         return Ok(Methods {
             has_password: true,
