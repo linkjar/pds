@@ -31,6 +31,11 @@ rustPlatform.buildRustPackage {
     pkg-config
   ];
 
+  # The server compiles its own SQLite and AWS-LC (docs/crates.md). The cargo
+  # hook of newer nixpkgs points every `-sys` crate at a system library
+  # unless this is set.
+  dontCargoUseSystemLibs = true;
+
   # The full suite builds the console and runs socket/Node integration tests.
   # CI runs it separately; this derivation checks the installed executable.
   doCheck = false;
