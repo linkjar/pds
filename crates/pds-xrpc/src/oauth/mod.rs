@@ -249,7 +249,8 @@ pub fn iso(ms: i64) -> String {
 
 /// The milliseconds of a time from a row.
 pub fn millis(iso: &str) -> i64 {
-    chrono::DateTime::parse_from_rfc3339(iso).map_or(0, |time| time.timestamp_millis())
+    iso.parse::<jiff::Timestamp>()
+        .map_or(0, jiff::Timestamp::as_millisecond)
 }
 
 /// Random bytes for an identifier.

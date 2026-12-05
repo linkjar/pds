@@ -5,7 +5,6 @@
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse as _, Response};
-use chrono::Datelike as _;
 use serde_json::{Value, json};
 
 use super::{Query, proxy};
@@ -70,17 +69,14 @@ fn session(
 }
 
 /// Full years between a date of birth and today.
-fn age(birth: &str, today: chrono::NaiveDate) -> Option<i32> {
-    let birth = chrono::DateTime::parse_from_rfc3339(birth)
-        .map(|at| at.date_naive())
-        .or_else(|_| {
-            birth
-                .get(..10)
-                .unwrap_or(birth)
-                .parse::<chrono::NaiveDate>()
-        })
+fn age(birth: &str, today: jiff::civil::Date) -> Option<i32> {
+    // A datetime starts with its date, in its own offset.
+    let birth = birth
+        .get(..10)
+        .unwrap_or(birth)
+        .parse::<jiff::civil::Date>()
         .ok()?;
-    let mut age = today.year() - birth.year();
+    let mut age = i32::from(today.year()) - i32::from(birth.year());
     if (today.month(), today.day()) < (birth.month(), birth.day()) {
         age -= 1;
     }
@@ -110,9 +106,8 @@ pub async fn get_preferences(state: &AppState, query: &Query<'_>) -> Result<Resp
         "app.bsky.actor.getPreferences",
         &[SCOPE_TAKENDOWN],
     )?;
-    let today = chrono::DateTime::from_timestamp_millis(state.now_ms())
-        .unwrap_or_default()
-        .date_naive();
+    let now = jiff::Timestamp::from_millisecond(state.now_ms()).unwrap_or_default();
+    let today = jiff::tz::Offset::UTC.to_datetime(now).date();
     let preferences = state
         .blocking(move |state| {
             let stored = state.reads().store(&did)?.preferences()?;
@@ -220,7 +215,7 @@ mod tests {
 
     #[test]
     fn the_age_counts_full_years() {
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 10, 13).unwrap_or_default();
+        let today = jiff::civil::date(2026, 10, 13);
         assert_eq!(age("2008-10-13T00:00:00.000Z", today), Some(18));
         assert_eq!(age("2008-10-14T00:00:00.000Z", today), Some(17));
         assert_eq!(age("2013-01-01", today), Some(13));

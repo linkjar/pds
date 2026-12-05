@@ -72,13 +72,15 @@ fn overview(accounts: u64) -> Value {
     })
 }
 
+/// A time as the server writes it.
+fn iso(time: jiff::Timestamp) -> String {
+    time.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+}
+
 fn subscribers() -> Value {
     if DEMO.load(Ordering::Relaxed) {
-        let now = chrono::Utc::now();
-        let ago = |seconds: i64| {
-            (now - chrono::Duration::seconds(seconds))
-                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-        };
+        let now = jiff::Timestamp::now();
+        let ago = |seconds: i64| iso(now - jiff::SignedDuration::from_secs(seconds));
         return json!([
             {
                 "id": 3, "userAgent": "relay1.us-east.bsky.network", "remote": "34.238.9.71:51322",
@@ -353,8 +355,7 @@ async fn stream(cx: &Cx, upgrade: WebSocketUpgrade) -> Result<Response> {
                 head += 3;
                 let mut state = overview(1_284);
                 state["sequencer"]["head"] = json!(head);
-                state["time"] =
-                    json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+                state["time"] = json!(iso(jiff::Timestamp::now()));
                 let frame = json!({ "overview": state, "subscribers": subscribers() });
                 if socket
                     .send(ServerMessage::text(frame.to_string()))

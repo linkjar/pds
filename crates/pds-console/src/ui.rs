@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use pds_oauth::theme::{FONT_PATH, LINKJAR_MARK_PATH};
 use serde_json::Value;
 use topcoat::{
@@ -202,9 +202,9 @@ pub fn lag_tone(lag: i64) -> Tone {
 
 /// The time at `iso` relative to `now`: `just now`, `3 min ago`, `in 2 h`,
 /// or the date when it is more than a month away.
-pub fn relative(iso: &str, now: DateTime<Utc>) -> Option<String> {
-    let then = DateTime::parse_from_rfc3339(iso).ok()?.with_timezone(&Utc);
-    let seconds = (now - then).num_seconds();
+pub fn relative(iso: &str, now: Timestamp) -> Option<String> {
+    let then: Timestamp = iso.parse().ok()?;
+    let seconds = now.duration_since(then).as_secs();
     let (past, span) = (seconds >= 0, seconds.abs());
     let text = if span < 5 {
         return Some("just now".to_owned());
@@ -217,7 +217,7 @@ pub fn relative(iso: &str, now: DateTime<Utc>) -> Option<String> {
     } else if span < 30 * 86_400 {
         format!("{} d", span / 86_400)
     } else {
-        return Some(then.format("%-d %b %Y").to_string());
+        return Some(then.strftime("%-d %b %Y").to_string());
     };
     Some(if past {
         format!("{text} ago")
@@ -441,7 +441,9 @@ pub async fn mono(
 /// A time of the PDS, relative to now, the exact time on hover.
 #[component]
 pub async fn when(#[default] iso: Option<String>) -> Result<impl View> {
-    let shown = iso.as_deref().and_then(|iso| relative(iso, Utc::now()));
+    let shown = iso
+        .as_deref()
+        .and_then(|iso| relative(iso, Timestamp::now()));
     Ok(view! {
         match (iso, shown) {
             (Some(iso), Some(shown)) => <time datetime=(iso.clone()) title=(iso)>(shown)</time>,
@@ -913,9 +915,7 @@ mod tests {
 
     #[test]
     fn a_time_is_shown_relative_to_now() {
-        let now = DateTime::parse_from_rfc3339("2026-10-15T12:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let now: Timestamp = "2026-10-15T12:00:00Z".parse().unwrap();
         let at = |iso: &str| relative(iso, now).unwrap();
         assert_eq!(at("2026-10-15T11:59:58Z"), "just now");
         assert_eq!(at("2026-10-15T11:59:20Z"), "40 s ago");

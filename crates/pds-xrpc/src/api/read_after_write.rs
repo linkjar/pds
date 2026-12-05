@@ -73,8 +73,8 @@ impl Local {
             .chain(&self.posts)
             .map(|record| record.indexed_at.as_str())
             .min()
-            .and_then(|oldest| chrono::DateTime::parse_from_rfc3339(oldest).ok())
-            .map(|oldest| now_ms - oldest.timestamp_millis())
+            .and_then(|oldest| oldest.parse::<jiff::Timestamp>().ok())
+            .map(|oldest| now_ms - oldest.as_millisecond())
     }
 }
 

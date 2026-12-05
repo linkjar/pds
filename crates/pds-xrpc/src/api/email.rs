@@ -83,8 +83,10 @@ pub(crate) fn valid_token_in(
     let found = db
         .email_token(purpose, &token.to_uppercase(), did)?
         .ok_or_else(|| XrpcError::bad_request("InvalidToken", "Token is invalid"))?;
-    let requested =
-        chrono::DateTime::parse_from_rfc3339(&found.1).map_or(0, |at| at.timestamp_millis());
+    let requested = found
+        .1
+        .parse::<jiff::Timestamp>()
+        .map_or(0, jiff::Timestamp::as_millisecond);
     if now_ms - requested >= TOKEN_LIFETIME_MS {
         return Err(XrpcError::bad_request("ExpiredToken", "Token is expired"));
     }

@@ -338,9 +338,9 @@ impl S3BlobStore {
     }
 
     fn amz_date(&self) -> String {
-        chrono::DateTime::from_timestamp_millis((self.inner.clock)())
+        jiff::Timestamp::from_millisecond((self.inner.clock)())
             .unwrap_or_default()
-            .format("%Y%m%dT%H%M%SZ")
+            .strftime("%Y%m%dT%H%M%SZ")
             .to_string()
     }
 

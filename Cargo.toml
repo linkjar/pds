@@ -46,10 +46,10 @@ p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc
 multibase = "0.9"
 zeroize = "1"
 data-encoding = "2"
-base64 = "0.22"
+base64 = "0.23"
 
 # storage, HTTP and runtime
-rusqlite = { version = "0.41", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "ws"] }
 http = "1"
@@ -72,7 +72,9 @@ regex = "1"
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 icu_properties = { version = "2", default-features = false, features = ["compiled_data"] }
-chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+jiff = { version = "1", default-features = false, features = ["std"] }
+# 0.9 while axum's tungstenite builds with it: 0.10 would link a second
+# rand into the server.
 rand = "0.9"
 thiserror = "2"
 unicode-segmentation = "1"
@@ -86,10 +88,12 @@ hyper = { version = "1", default-features = false, features = ["client", "server
 hyper-util = { version = "0.1", default-features = false, features = ["tokio", "service"] }
 http-body = "1"
 http-body-util = "0.1"
+# The version axum 0.8 builds with: 0.30 would link a second tungstenite.
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect"] }
 anyhow = "1"
 # The console (crates/pds-console): server-rendered pages, the browser runtime
-# and the Tailwind build. The crate names the features it needs.
+# and the Tailwind build. The crate names the features it needs. 0.12 changes
+# the component signatures and the router API; the console is not ported to it.
 topcoat = { version = "0.10", default-features = false }
 topcoat-asset = { version = "0.10", default-features = false }
 heck = "0.5"

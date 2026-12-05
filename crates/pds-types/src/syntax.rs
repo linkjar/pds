@@ -694,6 +694,57 @@ static DATETIME_RE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("static regex")
 });
 
+/// The fields of a string that [`DATETIME_RE`] matched, when they name a
+/// time that exists: a day of the calendar, an hour below 24, a minute
+/// below 60, a second up to the leap second 60, and an offset below a day.
+struct DatetimeFields {
+    date: jiff::civil::Date,
+    /// The second of the day. A leap second counts as the second before it.
+    second_of_day: i32,
+    /// The offset from UTC, in seconds.
+    offset: i32,
+}
+
+impl DatetimeFields {
+    fn read(s: &str) -> Option<Self> {
+        // The pattern fixes the place of every field before the fraction.
+        let field = |at: usize| s.get(at..at + 2)?.parse::<i8>().ok();
+        let date = jiff::civil::Date::new(s.get(..4)?.parse().ok()?, field(5)?, field(8)?).ok()?;
+        let (hour, minute, second) = (field(11)?, field(14)?, field(17)?);
+        if hour > 23 || minute > 59 || second > 60 {
+            return None;
+        }
+        let offset = if s.ends_with('Z') {
+            0
+        } else {
+            let zone = s.len().checked_sub(6)?;
+            let (hours, minutes) = (field(zone + 1)?, field(zone + 4)?);
+            if hours > 23 {
+                return None;
+            }
+            let seconds = i32::from(hours) * 3600 + i32::from(minutes) * 60;
+            if s.get(zone..)?.starts_with('-') {
+                -seconds
+            } else {
+                seconds
+            }
+        };
+        Some(Self {
+            date,
+            second_of_day: i32::from(hour) * 3600
+                + i32::from(minute) * 60
+                + i32::from(second.min(59)),
+            offset,
+        })
+    }
+
+    /// Whether the time is before year zero in UTC. An offset is less than
+    /// a day, so only the first day of year zero can be.
+    fn before_year_zero(&self) -> bool {
+        self.date == jiff::civil::date(0, 1, 1) && self.second_of_day < self.offset
+    }
+}
+
 fn validate_datetime(s: &str) -> Result<(), SyntaxError> {
     const K: &str = "datetime";
     if !DATETIME_RE.is_match(s) {
@@ -705,9 +756,9 @@ fn validate_datetime(s: &str) -> Result<(), SyntaxError> {
             "datetime can not use \"-00:00\" as timezone",
         ));
     }
-    let parsed = chrono::DateTime::parse_from_rfc3339(s)
-        .map_err(|_| SyntaxError::new(K, "datetime did not parse as ISO 8601"))?;
-    if chrono::Datelike::year(&parsed.with_timezone(&chrono::Utc)) < 0 {
+    let fields = DatetimeFields::read(s)
+        .ok_or_else(|| SyntaxError::new(K, "datetime did not parse as ISO 8601"))?;
+    if fields.before_year_zero() {
         return Err(SyntaxError::new(
             K,
             "datetime normalized to a negative time",
@@ -727,18 +778,12 @@ string_newtype!(
 impl Datetime {
     /// The current time in the canonical form `YYYY-MM-DDTHH:MM:SS.mmmZ`.
     pub fn now() -> Datetime {
-        Datetime::from_chrono(chrono::Utc::now())
+        Datetime::from_timestamp(jiff::Timestamp::now())
     }
 
     /// Formats a UTC time in the canonical form with millisecond precision.
-    pub fn from_chrono(t: chrono::DateTime<chrono::Utc>) -> Datetime {
-        Datetime(t.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
-    }
-
-    /// The parsed instant.
-    #[allow(clippy::expect_used)] // the string was parsed by `parse`
-    pub fn to_chrono(&self) -> chrono::DateTime<chrono::FixedOffset> {
-        chrono::DateTime::parse_from_rfc3339(&self.0).expect("validated")
+    pub fn from_timestamp(t: jiff::Timestamp) -> Datetime {
+        Datetime(t.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
     }
 }
 
@@ -746,10 +791,51 @@ impl Datetime {
 ///
 /// The text is the canonical form of [`Datetime`], UTC with three
 /// decimals, in every row and every answer of the server. An instant
-/// outside the range chrono represents is the epoch.
+/// outside the range jiff represents is the epoch.
 pub fn iso_millis(ms: i64) -> String {
-    let time = chrono::DateTime::from_timestamp_millis(ms).unwrap_or_default();
-    Datetime::from_chrono(time).into_string()
+    let time = jiff::Timestamp::from_millisecond(ms).unwrap_or_default();
+    Datetime::from_timestamp(time).into_string()
+}
+
+#[cfg(test)]
+mod datetime_field_tests {
+    use super::*;
+
+    #[test]
+    fn a_datetime_names_a_time_that_exists() {
+        for valid in [
+            "2024-02-29T12:00:00Z",
+            "0000-02-29T00:00:00Z",
+            // A leap second, in any minute.
+            "2024-06-30T23:59:60Z",
+            "2024-06-30T12:30:60.5+02:00",
+            // Any number of decimals the pattern allows.
+            "1985-04-12T23:20:50.12345678901234567890Z",
+            // Past the year 9999 in UTC.
+            "9999-12-31T23:59:59.999-23:59",
+            // The first instant of year zero.
+            "0000-01-01T01:00:00+01:00",
+        ] {
+            assert!(Datetime::parse(valid).is_ok(), "{valid}");
+        }
+        for (invalid, message) in [
+            ("2023-02-29T12:00:00Z", "did not parse"),
+            ("1900-02-29T12:00:00Z", "did not parse"),
+            ("2024-04-31T12:00:00Z", "did not parse"),
+            ("2024-00-10T12:00:00Z", "did not parse"),
+            ("2024-01-01T24:00:00Z", "did not parse"),
+            ("2024-01-01T12:60:00Z", "did not parse"),
+            ("2024-01-01T12:00:61Z", "did not parse"),
+            ("2024-01-01T12:00:00+24:00", "did not parse"),
+            ("2024-01-01T12:00:00-24:00", "did not parse"),
+            ("0000-01-01T00:59:59.999+01:00", "negative time"),
+            ("0000-01-01T00:59:60+01:00", "negative time"),
+            ("0000-01-01T23:58:00+23:59", "negative time"),
+        ] {
+            let error = Datetime::parse(invalid).expect_err(invalid).to_string();
+            assert!(error.contains(message), "{invalid}: {error}");
+        }
+    }
 }
 
 #[cfg(test)]
