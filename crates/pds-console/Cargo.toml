@@ -36,7 +36,7 @@ thiserror.workspace = true
 tracing.workspace = true
 subtle.workspace = true
 url.workspace = true
-chrono.workspace = true
+jiff.workspace = true
 
 [dev-dependencies]
 # The tests stand in for the PDS with a router of their own, with the

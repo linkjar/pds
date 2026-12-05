@@ -250,9 +250,9 @@ pub fn parse_repo_cursor(cursor: &str) -> Result<(String, String), XrpcError> {
     };
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     let millis: i64 = digits.parse().map_err(|_| malformed())?;
-    let time = chrono::DateTime::from_timestamp_millis(sign * millis).ok_or_else(malformed)?;
+    let time = jiff::Timestamp::from_millisecond(sign * millis).map_err(|_| malformed())?;
     Ok((
-        pds_types::Datetime::from_chrono(time).into_string(),
+        pds_types::Datetime::from_timestamp(time).into_string(),
         secondary.to_owned(),
     ))
 }
@@ -276,13 +276,16 @@ pub async fn list_repos(state: &AppState, query: &Query<'_>) -> Result<Response,
         .await?;
     let mut body = Map::new();
     if let Some(last) = rows.last() {
-        let created =
-            chrono::DateTime::parse_from_rfc3339(&last.actor.created_at).map_err(|e| {
+        let created = last
+            .actor
+            .created_at
+            .parse::<jiff::Timestamp>()
+            .map_err(|e| {
                 XrpcError::internal(format!("actor.createdAt of {}: {e}", last.actor.did))
             })?;
         body.insert(
             "cursor".to_owned(),
-            format!("{}::{}", created.timestamp_millis(), last.actor.did).into(),
+            format!("{}::{}", created.as_millisecond(), last.actor.did).into(),
         );
     }
     let repos: Vec<Value> = rows

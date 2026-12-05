@@ -178,9 +178,10 @@ impl AuditLog {
     /// log without a checkpoint.
     pub fn checkpoint_age_s(&self, now_ms: i64) -> Result<Option<i64>, StorageError> {
         Ok(self.db().last_checkpoint()?.and_then(|row| {
-            chrono::DateTime::parse_from_rfc3339(&row.time)
+            row.time
+                .parse::<jiff::Timestamp>()
                 .ok()
-                .map(|time| (now_ms - time.timestamp_millis()) / 1000)
+                .map(|time| (now_ms - time.as_millisecond()) / 1000)
         }))
     }
 

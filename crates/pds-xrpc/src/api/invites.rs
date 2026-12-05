@@ -230,8 +230,9 @@ pub async fn get_invite_codes(state: &AppState, query: &Query<'_>) -> Result<Res
         let primary = if query.params.get("sort") == Some("usage") {
             last.uses.len().to_string()
         } else {
-            chrono::DateTime::parse_from_rfc3339(&last.created_at)
-                .map_or_default(|at| at.timestamp_millis().to_string())
+            last.created_at
+                .parse::<jiff::Timestamp>()
+                .map_or_default(|at| at.as_millisecond().to_string())
         };
         out.insert(
             "cursor".to_owned(),

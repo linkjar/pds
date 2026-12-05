@@ -465,9 +465,11 @@ fn claim_rename(
     let row = accounts
         .handle_policy(did)?
         .map(|row| pds_ext::HandlePolicyRow {
-            created_ms: chrono::DateTime::parse_from_rfc3339(&row.created_at)
+            created_ms: row
+                .created_at
+                .parse::<jiff::Timestamp>()
                 .ok()
-                .map(|created| created.timestamp_millis()),
+                .map(jiff::Timestamp::as_millisecond),
             claimed: row.rename_handle,
         });
     match profile.rename(row.as_ref(), previous, handle, state.now_ms()) {

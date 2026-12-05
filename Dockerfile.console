@@ -9,7 +9,7 @@
 # bundle of its assets (stylesheet, browser runtime, font, mark) next to
 # itself; the image carries both.
 
-FROM rust:1.99.0-slim-trixie AS build
+FROM rust:1.100.1-slim-trixie AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
