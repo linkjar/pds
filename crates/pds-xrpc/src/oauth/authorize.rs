@@ -116,6 +116,22 @@ fn set_cookie(state: &AppState, name: &str, value: &str) -> Option<HeaderValue> 
     .ok()
 }
 
+/// The cookies of a device that got the session identifier `session_id`
+/// outside [`device`]: no request with the identifier before it is taken.
+pub(super) fn device_cookies(
+    state: &AppState,
+    device_id: &str,
+    session_id: &str,
+) -> Vec<HeaderValue> {
+    [
+        set_cookie(state, DEVICE_COOKIE, device_id),
+        set_cookie(state, SESSION_COOKIE, session_id),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 /// Finds the device of a request by its cookies. With `create`, a browser
 /// the server does not know becomes a new device.
 pub(super) async fn device(

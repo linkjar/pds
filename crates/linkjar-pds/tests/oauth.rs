@@ -505,6 +505,8 @@ mod entryway;
 mod mcp;
 #[path = "oauth/migration.rs"]
 mod migration;
+#[path = "oauth/password.rs"]
+mod password;
 #[path = "oauth/recovery.rs"]
 mod recovery;
 #[path = "oauth/scopes.rs"]

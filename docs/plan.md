@@ -181,9 +181,12 @@ Accounts and OAuth
 - [ ] The reference's list of disposable email domains, and the slur check
   on handles.
 - [ ] Permission sets: an `include:` scope is accepted and grants nothing.
-- [ ] The settings of the account page (email address, password), the
+- [ ] The email address among the settings of the account page, the
   reactivation step for a deactivated account, hCaptcha on the sign-up page,
   and the password reset from the sign-in page.
+- [x] A password from the account page, in the `linkjar` profile: an
+  account that a provider created sets one with a code from its mail, and
+  can then unlink the provider (SPEC §13.6).
 - [ ] The periodic re-fetch of a confidential client's keys.
 - [ ] `didDoc` in session answers (`PDS_ENABLE_DID_DOC_WITH_SESSION`).
 

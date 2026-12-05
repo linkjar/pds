@@ -3,7 +3,8 @@
 //! that end each.
 //!
 //! A device reads the pages of an account that signed in on it within the
-//! last seven days.
+//! last seven days. The pages that set a password are in
+//! [`super::account_password`].
 
 use std::net::IpAddr;
 
@@ -15,13 +16,14 @@ use pds_oauth::token::AUTHENTICATION_MAX_AGE_MS;
 use pds_storage::Availability;
 use subtle::ConstantTimeEq;
 
+use super::account_password::{self, Owner};
 use super::authorize::{Device, csrf, device, error_page, html, new_nonce};
 use super::{OAuthError, account_snapshot, accounts, iso, issuer, millis};
 use crate::state::AppState;
 
 /// What the form token of the account pages is computed over, in the place
 /// of a request.
-const CSRF_PURPOSE: &str = "account";
+pub(super) const CSRF_PURPOSE: &str = "account";
 
 fn shell<'a>(state: &'a AppState, nonce: &'a str) -> Shell<'a> {
     Shell {
@@ -57,9 +59,11 @@ pub(super) async fn signed_in(
 /// are linked, and the providers it can link.
 async fn methods(state: &AppState, did: &str) -> Result<Methods, OAuthError> {
     let providers = state.config().profile.providers();
+    let password_page = account_password::open_to(state, did).await?;
     if providers.is_empty() {
         return Ok(Methods {
             has_password: true,
+            password_page,
             ..Methods::default()
         });
     }
@@ -68,29 +72,17 @@ async fn methods(state: &AppState, did: &str) -> Result<Methods, OAuthError> {
         Ok((db.has_password(&owned)?, db.external_identities(&owned)?))
     })
     .await?;
-    let label = |id: &str| {
-        providers
-            .iter()
-            .find(|provider| provider.id == id)
-            .map(|provider| provider.label)
-    };
     // A provider without credentials signs nobody in, so its identity
     // does not count as a method.
     let usable = identities
         .iter()
-        .filter(|identity| label(&identity.provider).is_some())
-        .count();
-    let linked: Vec<MethodLine> = identities
-        .iter()
-        .map(|identity| MethodLine {
-            label: label(&identity.provider)
-                .unwrap_or(identity.provider.as_str())
-                .to_owned(),
-            provider: identity.provider.clone(),
-            subject: identity.subject.clone(),
-            email: identity.email.clone(),
+        .filter(|identity| {
+            providers
+                .iter()
+                .any(|provider| provider.id == identity.provider)
         })
-        .collect();
+        .count();
+    let linked = method_lines(&providers, &identities);
     let offered = providers
         .iter()
         .filter(|provider| !identities.iter().any(|own| own.provider == provider.id))
@@ -99,9 +91,31 @@ async fn methods(state: &AppState, did: &str) -> Result<Methods, OAuthError> {
     Ok(Methods {
         can_unlink: usize::from(has_password) + usable > 1,
         has_password,
+        password_page,
         linked,
         offered,
     })
+}
+
+/// The identities of an account as the pages name them: by the label of
+/// the provider, or by its name when the provider has no credentials.
+pub(super) fn method_lines(
+    providers: &[pds_ext::ProviderInfo],
+    identities: &[pds_storage::linkjar::Identity],
+) -> Vec<MethodLine> {
+    identities
+        .iter()
+        .map(|identity| MethodLine {
+            label: providers
+                .iter()
+                .find(|provider| provider.id == identity.provider)
+                .map_or(identity.provider.as_str(), |provider| provider.label)
+                .to_owned(),
+            provider: identity.provider.clone(),
+            subject: identity.subject.clone(),
+            email: identity.email.clone(),
+        })
+        .collect()
 }
 
 async fn home(
@@ -199,6 +213,20 @@ async fn page_inner(
     {
         return match accounts.iter().find(|(own, _)| own == did) {
             Some((did, handle)) => home(state, &device, did, handle, None).await,
+            None => Ok(back(&device.cookies)),
+        };
+    }
+    // The pages that set the password of one account.
+    if let Some(did) = account_password::account_of(path) {
+        return match accounts.iter().find(|(own, _)| own == did) {
+            Some((did, handle)) => {
+                let owner = Owner {
+                    device: &device,
+                    did,
+                    handle,
+                };
+                account_password::page(state, owner, query).await
+            }
             None => Ok(back(&device.cookies)),
         };
     }
@@ -358,13 +386,20 @@ async fn post_inner(
         return sign_in(state, &device, &username, field("password")).await;
     }
     // The other forms act on an account that is signed in on this device.
-    let did = field("did").to_owned();
-    if !signed_in(state, &device.id)
+    let Some((did, handle)) = signed_in(state, &device.id)
         .await?
-        .iter()
-        .any(|(own, _)| *own == did)
-    {
+        .into_iter()
+        .find(|(own, _)| own == field("did"))
+    else {
         return Ok(back(&device.cookies));
+    };
+    if path == account_password::CODE_PATH || path == account_password::SET_PATH {
+        let owner = Owner {
+            device: &device,
+            did: &did,
+            handle: &handle,
+        };
+        return account_password::post(state, owner, path, &fields).await;
     }
     let manage = format!("/account/{did}/manage");
     if path == "/account/unlink" {
@@ -384,11 +419,6 @@ async fn post_inner(
         })
         .await?;
         if !removed {
-            let handle = signed_in(state, &device.id)
-                .await?
-                .into_iter()
-                .find(|(own, _)| *own == did)
-                .map_or_else(|| did.clone(), |(_, handle)| handle);
             let message = "This is your only sign-in method. Add another one before you remove it.";
             return home(state, &device, &did, &handle, Some(message)).await;
         }
@@ -414,8 +444,8 @@ async fn post_inner(
     Ok(to(&manage, &device.cookies))
 }
 
-/// `POST /account/sign-in`, `/account/revoke`, `/account/sign-out` and
-/// `/account/unlink`.
+/// `POST /account/sign-in`, `/account/revoke`, `/account/sign-out`,
+/// `/account/unlink`, and the two forms of [`super::account_password`].
 pub async fn post(
     state: &AppState,
     path: &str,

@@ -6,6 +6,7 @@
 //! network, and the state that lives in memory.
 
 pub mod account;
+mod account_password;
 pub mod authorize;
 pub mod captcha;
 pub mod clients;
@@ -521,6 +522,7 @@ pub async fn serve(
             method_not_allowed()
         });
     }
+    let password_page = account_password::account_of(path).is_some();
     let known = matches!(
         path,
         "/.well-known/oauth-authorization-server"
@@ -540,7 +542,11 @@ pub async fn serve(
             | "/account/revoke"
             | "/account/sign-out"
             | "/account/unlink"
-    ) || (path.starts_with("/account/") && path.ends_with("/manage"));
+    ) || (path.starts_with("/account/") && path.ends_with("/manage"))
+        || (account_password::offered(state)
+            && (password_page
+                || path == account_password::CODE_PATH
+                || path == account_password::SET_PATH));
     state.writes()?;
     // A member host is a resource server only: its entryway is the
     // authorization server and has the account pages (SPEC §21.3).
@@ -567,7 +573,8 @@ pub async fn serve(
         }
         _ if reads
             && (path == "/account"
-                || (path.starts_with("/account/") && path.ends_with("/manage"))) =>
+                || (path.starts_with("/account/") && path.ends_with("/manage"))
+                || password_page) =>
         {
             match page_load(state, headers, &issuer(state), None) {
                 Some(refused) => refused,
@@ -594,9 +601,12 @@ pub async fn serve(
         "/oauth/authorize/sign-up" => authorize::sign_up(state, headers, peer, take(body)).await,
         "/oauth/authorize/accept" => authorize::accept(state, headers, peer, take(body)).await,
         "/oauth/authorize/reject" => authorize::reject(state, headers, peer, take(body)).await,
-        "/account/sign-in" | "/account/revoke" | "/account/sign-out" | "/account/unlink" => {
-            account::post(state, path, headers, peer, take(body)).await
-        }
+        "/account/sign-in"
+        | "/account/revoke"
+        | "/account/sign-out"
+        | "/account/unlink"
+        | account_password::CODE_PATH
+        | account_password::SET_PATH => account::post(state, path, headers, peer, take(body)).await,
         _ => method_not_allowed(),
     };
     Some(response)

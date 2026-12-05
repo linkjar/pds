@@ -202,6 +202,102 @@ fn recovery_unlinks_the_identities_of_providers() {
     );
 }
 
+/// A password that the owner sets on the account page is not a recovery:
+/// the device that set it and the linked identities stay. The rest ends
+/// as in a recovery, and the notice is written with the change.
+#[test]
+fn a_password_that_its_owner_set_keeps_the_device_and_the_identities() {
+    let scratch = Scratch::new();
+    let layout = DataLayout::new(&scratch.0);
+    account(&layout);
+    let mut accounts = layout.accounts_writable().unwrap();
+    let now = "2026-10-19T00:00:00Z";
+    accounts.apply_linkjar_migrations(now).unwrap();
+    layout
+        .connect(SharedDb::Account, true)
+        .unwrap()
+        .execute(
+            r#"update "account" set "passwordScrypt" = '!external-identity'"#,
+            [],
+        )
+        .unwrap();
+    let identity = pds_storage::linkjar::NewIdentity {
+        provider: "google",
+        subject: "own",
+        email: None,
+        email_verified: false,
+        display_name: None,
+    };
+    accounts
+        .link_identity(DID, &identity, "notice-1", now, 0)
+        .unwrap();
+    accounts
+        .store_refresh_token("old-refresh", DID, "2030-01-01T00:00:00Z", None)
+        .unwrap();
+    for (device, session) in [("dev-here", "ses-here"), ("dev-there", "ses-there")] {
+        accounts
+            .create_device(&pds_storage::oauth::DeviceRow {
+                id: device.to_owned(),
+                session_id: session.to_owned(),
+                user_agent: None,
+                ip_address: "192.0.2.1".to_owned(),
+                last_seen_at: now.to_owned(),
+            })
+            .unwrap();
+        accounts.upsert_device_account(device, DID, now).unwrap();
+    }
+    // Google is the only way in, so it stays.
+    let unlink = |accounts: &mut AccountDb, notice: &str| {
+        accounts
+            .unlink_identity(DID, "google", "own", &["google"], notice, 2)
+            .unwrap()
+    };
+    assert!(!unlink(&mut accounts, "notice-2"));
+
+    accounts
+        .set_password(
+            DID,
+            "salt:hash",
+            "new-epoch",
+            ("dev-here", "ses-next"),
+            Some(("notice-3", 1)),
+        )
+        .unwrap();
+    assert_eq!(
+        accounts.password_hash(DID).unwrap().as_deref(),
+        Some("salt:hash")
+    );
+    assert_eq!(
+        accounts.credential_epoch(DID).unwrap().as_deref(),
+        Some("new-epoch")
+    );
+    assert!(accounts.refresh_token("old-refresh").unwrap().is_none());
+    assert_eq!(accounts.device_accounts("dev-here").unwrap().len(), 1);
+    // The device that set it has another session identifier; no other has.
+    let session = |device: &str| accounts.device(device).unwrap().unwrap().session_id;
+    assert_eq!(session("dev-here"), "ses-next");
+    assert_eq!(session("dev-there"), "ses-there");
+    assert_eq!(accounts.device_accounts("dev-there").unwrap(), Vec::new());
+    assert_eq!(accounts.external_identities(DID).unwrap().len(), 1);
+    let notices: Vec<(String, String)> = accounts
+        .due_notices(10, 10)
+        .unwrap()
+        .into_iter()
+        .map(|notice| (notice.id, notice.action))
+        .collect();
+    assert_eq!(
+        notices,
+        [
+            ("notice-1".to_owned(), "linked".to_owned()),
+            ("notice-3".to_owned(), "password-set".to_owned())
+        ]
+    );
+
+    // The password is a sign-in method now: the last identity can go.
+    assert!(unlink(&mut accounts, "notice-4"));
+    assert_eq!(accounts.external_identities(DID).unwrap(), Vec::new());
+}
+
 fn recovery_waits_for_a_grant(layout: &DataLayout) {
     use std::sync::mpsc;
     use std::time::Duration;

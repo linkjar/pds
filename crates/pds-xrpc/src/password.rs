@@ -23,6 +23,24 @@ fn derive(password: &str, salt: &str) -> Option<String> {
     Some(HEXLOWER.encode(&out))
 }
 
+/// Checks a password that a person chose on a page (`docs/SPEC.md` §11.4).
+///
+/// It has at least 8 characters and at most 256 bytes, and `confirmation`,
+/// which the person typed the second time, is the same. The error is what
+/// the page says.
+pub fn check_new(password: &str, confirmation: &str) -> Result<(), &'static str> {
+    if password.chars().count() < 8 {
+        return Err("The password must have at least 8 characters");
+    }
+    if password.len() > NEW_PASSWORD_MAX_LENGTH {
+        return Err("The password is too long");
+    }
+    if confirmation != password {
+        return Err("The passwords do not match. Enter your password again in both fields.");
+    }
+    Ok(())
+}
+
 /// The stored hash of `password` with `salt`.
 pub fn hash_with_salt(password: &str, salt: &str) -> Option<String> {
     Some(format!("{salt}:{}", derive(password, salt)?))
@@ -70,5 +88,19 @@ mod tests {
         let app = hash_app_password("did:plc:abc", "abcd-efgh").unwrap();
         assert_eq!(app.split_once(':').unwrap().0.len(), 32);
         assert_eq!(app, hash_app_password("did:plc:abc", "abcd-efgh").unwrap());
+    }
+
+    /// The length is counted in characters at the lower end and in bytes
+    /// at the upper end, as the sign-up page counts it.
+    #[test]
+    fn a_new_password_has_eight_characters_fits_256_bytes_and_is_typed_twice() {
+        assert_eq!(check_new("éééééééé", "éééééééé"), Ok(()));
+        assert!(check_new("ééééééé", "ééééééé").is_err());
+        let longest = "a".repeat(NEW_PASSWORD_MAX_LENGTH);
+        assert_eq!(check_new(&longest, &longest), Ok(()));
+        let long = "é".repeat(NEW_PASSWORD_MAX_LENGTH / 2 + 1);
+        assert_eq!(check_new(&long, &long), Err("The password is too long"));
+        assert!(check_new("a valid password", "a valid passwrod").is_err());
+        assert!(check_new("a valid password", "").is_err());
     }
 }

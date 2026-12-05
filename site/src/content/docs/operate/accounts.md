@@ -67,6 +67,18 @@ must sign in again and create replacement app passwords. Member hosts
 check the entryway on each authenticated request, so recovery takes
 effect on the next request there too.
 
+In the `linkjar` [profile](/configure/profiles/), a person who is signed
+in on the account page sets or changes the password there, with a code
+that the server mails to the account's address. The account must be
+active: a deactivated account sets no password on the page until it is
+activated again, and an account that is taken down does not get to the
+page. It revokes the same
+things, with two exceptions: the browser that made the change stays signed
+in on the account page, with a new session cookie, and the linked sign-in
+providers stay linked. The page names them, and so does the mail that
+tells the account its password was set or changed: a linked provider
+still signs in until the person unlinks it.
+
 Recovery state is part of the account database. Preserve it in
 [backups](/operate/backup/), and check the
 [rollback limits](/operate/update/#roll-back) before using an older build.
