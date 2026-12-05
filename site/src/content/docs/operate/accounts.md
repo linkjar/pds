@@ -71,8 +71,10 @@ In the `linkjar` [profile](/configure/profiles/), a person who is signed
 in on the account page sets or changes the password there, with a code
 that the server mails to the account's address. It revokes the same
 things, with two exceptions: the browser that made the change stays signed
-in on the account page, and the linked sign-in providers stay linked. The
-account gets a mail that says its password was set or changed.
+in on the account page, with a new session cookie, and the linked sign-in
+providers stay linked. The page names them, and so does the mail that
+tells the account its password was set or changed: a linked provider
+still signs in until the person unlinks it.
 
 Recovery state is part of the account database. Preserve it in
 [backups](/operate/backup/), and check the

@@ -259,7 +259,7 @@ fn a_password_that_its_owner_set_keeps_the_device_and_the_identities() {
             DID,
             "salt:hash",
             "new-epoch",
-            "dev-here",
+            ("dev-here", "ses-next"),
             Some(("notice-3", 1)),
         )
         .unwrap();
@@ -273,6 +273,10 @@ fn a_password_that_its_owner_set_keeps_the_device_and_the_identities() {
     );
     assert!(accounts.refresh_token("old-refresh").unwrap().is_none());
     assert_eq!(accounts.device_accounts("dev-here").unwrap().len(), 1);
+    // The device that set it has another session identifier; no other has.
+    let session = |device: &str| accounts.device(device).unwrap().unwrap().session_id;
+    assert_eq!(session("dev-here"), "ses-next");
+    assert_eq!(session("dev-there"), "ses-there");
     assert_eq!(accounts.device_accounts("dev-there").unwrap(), Vec::new());
     assert_eq!(accounts.external_identities(DID).unwrap().len(), 1);
     let notices: Vec<(String, String)> = accounts

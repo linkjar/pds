@@ -671,27 +671,30 @@ impl AccountDb {
     /// [`AccountDb::update_password`] ends, with two exceptions. The
     /// device stays signed in, and the linked identities stay: the owner
     /// is at the account and proved it, so nobody is locked out of it.
+    ///
+    /// The device gets the session identifier `session` in the same
+    /// transaction, so a copy of its cookie is signed out with the rest.
     pub fn set_password(
         &mut self,
         did: &str,
         hash: &str,
         epoch: &str,
-        device: &str,
+        (device, session): (&str, &str),
         notice: Option<(&str, i64)>,
     ) -> Result<(), StorageError> {
-        self.change_password(did, hash, epoch, notice, Some(device))
+        self.change_password(did, hash, epoch, notice, Some((device, session)))
     }
 
     /// The change of a password. `owner_device` is the device of an owner
-    /// who set the password on the account page; without one the change
-    /// is a recovery.
+    /// who set the password on the account page, and its next session
+    /// identifier; without one the change is a recovery.
     fn change_password(
         &mut self,
         did: &str,
         hash: &str,
         epoch: &str,
         notice: Option<(&str, i64)>,
-        owner_device: Option<&str>,
+        owner_device: Option<(&str, &str)>,
     ) -> Result<(), StorageError> {
         let lock = self.lock_account(did)?;
         let txn = &lock.db.conn;
@@ -718,12 +721,20 @@ impl AccountDb {
         )?;
         txn.execute(r#"delete from "token" where "did" = ?1"#, [did])?;
         match owner_device {
-            Some(device) => txn.execute(
-                r#"delete from "account_device" where "did" = ?1 and "deviceId" != ?2"#,
-                [did, device],
-            )?,
-            None => txn.execute(r#"delete from "account_device" where "did" = ?1"#, [did])?,
-        };
+            Some((device, session)) => {
+                txn.execute(
+                    r#"delete from "account_device" where "did" = ?1 and "deviceId" != ?2"#,
+                    [did, device],
+                )?;
+                txn.execute(
+                    r#"update "device" set "sessionId" = ?2 where "id" = ?1"#,
+                    [device, session],
+                )?;
+            }
+            None => {
+                txn.execute(r#"delete from "account_device" where "did" = ?1"#, [did])?;
+            }
+        }
         txn.execute(r#"delete from "authorized_client" where "did" = ?1"#, [did])?;
         txn.execute(r#"delete from "app_password" where "did" = ?1"#, [did])?;
         txn.execute(r#"delete from "email_token" where "did" = ?1"#, [did])?;

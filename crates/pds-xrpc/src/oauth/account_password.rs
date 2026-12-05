@@ -12,21 +12,23 @@
 //! one for an account at a time, good for 15 minutes and for one use.
 //!
 //! The change ends what a reset ends, with two exceptions: the device
-//! that made it stays signed in, and the linked identities stay.
+//! that made it stays signed in, and the linked identities stay. The
+//! device gets another session identifier, so a copy of its cookie is
+//! signed out. The pages name the identities that stay.
 
 use axum::http::StatusCode;
 use axum::response::Response;
 use pds_oauth::pages::{self, SetPassword, Shell};
-use pds_oauth::token::AUTHENTICATION_MAX_AGE_MS;
+use pds_oauth::token::{AUTHENTICATION_MAX_AGE_MS, Id};
 use pds_storage::Availability;
 
-use super::account::{CSRF_PURPOSE, to};
-use super::authorize::{Device, csrf, html, new_nonce};
+use super::account::{CSRF_PURPOSE, method_lines, to};
+use super::authorize::{Device, csrf, device_cookies, html, new_nonce};
 use super::{Fields, OAuthError, account_snapshot, millis};
 use crate::api::email::{create_token, valid_token, valid_token_in};
 use crate::error::XrpcError;
 use crate::mail::Template;
-use crate::ratelimit::{Key, consume, of_route};
+use crate::ratelimit::{Key, Limit, consume, of_route};
 use crate::state::AppState;
 
 /// The email token that the code is: the one of a password reset. A code
@@ -40,6 +42,16 @@ pub(super) const CODE_PATH: &str = "/account/password/code";
 pub(super) const SET_PATH: &str = "/account/password";
 
 const TOO_MANY: &str = "Too many attempts. Try again later.";
+
+/// The codes of one account, whatever address asks: 15 a day and 5 an
+/// hour, as the mails an account asks for through the API.
+const CODES_OF_AN_ACCOUNT: [Limit; 2] = [
+    of_route("account.password.code-0", 86_400, 15),
+    of_route("account.password.code-1", 3600, 5),
+];
+/// The attempts on one account, whatever address makes them: 50 in five
+/// minutes, as an address has for `resetPassword`.
+const ATTEMPTS_ON_AN_ACCOUNT: Limit = of_route("account.password-0", 300, 50);
 
 /// Whether the profile has the pages (SPEC §12.5). Without them the
 /// paths are not routes of the server.
@@ -78,7 +90,13 @@ async fn render(
     error: Option<&str>,
 ) -> Result<Response, OAuthError> {
     let did = owner.did.to_owned();
-    let has_password = account_snapshot(state, move |db| db.has_password(&did)).await?;
+    let (has_password, identities) = account_snapshot(state, move |db| {
+        Ok((db.has_password(&did)?, db.external_identities(&did)?))
+    })
+    .await?;
+    // Every identity is named, also one of a provider without
+    // credentials: it signs in again once the provider has them.
+    let linked = method_lines(&state.config().profile.providers(), &identities);
     let nonce = new_nonce();
     let token = csrf(state, &owner.device.id, CSRF_PURPOSE);
     let shell = Shell {
@@ -90,6 +108,7 @@ async fn render(
         did: owner.did,
         handle: owner.handle,
         has_password,
+        linked: &linked,
         code,
         error,
     };
@@ -113,8 +132,8 @@ pub(super) async fn page(
 }
 
 /// `POST /account/password/code`: mails a code to the address of the
-/// account. The limits are the ones of `requestPasswordReset`, in the
-/// same buckets.
+/// account. An address has the limits of `requestPasswordReset`, in the
+/// same buckets, and the account has its own.
 async fn send_code(state: &AppState, owner: Owner<'_>) -> Result<Response, OAuthError> {
     let limits = [
         (
@@ -127,6 +146,8 @@ async fn send_code(state: &AppState, owner: Owner<'_>) -> Result<Response, OAuth
             Key::Ip,
             1,
         ),
+        (CODES_OF_AN_ACCOUNT[0], Key::Text(owner.did), 1),
+        (CODES_OF_AN_ACCOUNT[1], Key::Text(owner.did), 1),
     ];
     if consume(state, &limits).is_err() {
         let status = StatusCode::TOO_MANY_REQUESTS;
@@ -195,36 +216,35 @@ enum Outcome {
     SignedOut,
 }
 
-/// `POST /account/password`: sets the password when the code is the one
-/// that was mailed. The limit is the one of `resetPassword`, in the same
-/// bucket.
-async fn set(state: &AppState, owner: Owner<'_>, fields: &Fields) -> Result<Response, OAuthError> {
-    let field = |name: &str| fields.get(name).map_or("", String::as_str);
-    let code = field("code").trim().to_owned();
-    let password = field("password").to_owned();
-    let limit = [(
-        of_route("com.atproto.server.resetPassword-0", 300, 50),
-        Key::Ip,
-        1,
-    )];
-    let refusal = if consume(state, &limit).is_err() {
-        Some((StatusCode::TOO_MANY_REQUESTS, TOO_MANY))
-    } else if code.is_empty() {
-        Some((StatusCode::BAD_REQUEST, "Enter the code from the mail."))
-    } else {
-        crate::password::check_new(&password, field("passwordConfirm"))
-            .err()
-            .map(|message| (StatusCode::BAD_REQUEST, message))
-    };
-    if let Some((status, message)) = refusal {
-        return render(state, owner, Step::Set, status, &code, Some(message)).await;
-    }
-    let (did, device_id, given) = (owner.did.to_owned(), owner.device.id.clone(), code.clone());
+/// What the form of the change carries, and the session identifier the
+/// device gets with it.
+struct Change {
+    did: String,
+    device_id: String,
+    code: String,
+    password: String,
+    session: String,
+}
+
+/// Sets the password and writes the audit entry of it.
+///
+/// The caller runs this as a task of its own. A browser that goes away
+/// ends the request, but not the task: the blocking worker would commit
+/// the change anyway, and the entry must follow it.
+async fn change(state: AppState, change: Change) -> Result<Outcome, XrpcError> {
+    let (did, device_id) = (change.did.clone(), change.device_id.clone());
     let outcome = state
         .blocking(move |state| {
+            let Change {
+                did,
+                device_id,
+                code,
+                password,
+                session,
+            } = change;
             let writes = crate::api::writes(state)?;
             // A code that is wrong costs no hash.
-            valid_token(state, PURPOSE, &given, Some(&did))?;
+            valid_token(state, PURPOSE, &code, Some(&did))?;
             let mut salt = [0_u8; 16];
             for chunk in salt.chunks_mut(8) {
                 chunk.copy_from_slice(&writes.random().to_be_bytes());
@@ -240,7 +260,7 @@ async fn set(state: &AppState, owner: Owner<'_>, fields: &Fields) -> Result<Resp
                 .config()
                 .profile
                 .produces_notices()
-                .then(|| super::new_id(pds_oauth::token::Id::Request));
+                .then(|| super::new_id(Id::Request));
             let now_ms = state.now_ms();
             writes.with_accounts(|db| {
                 db.with_account_lock(&did, |db| {
@@ -253,33 +273,73 @@ async fn set(state: &AppState, owner: Owner<'_>, fields: &Fields) -> Result<Resp
                     if !signed_in {
                         return Ok(Outcome::SignedOut);
                     }
-                    valid_token_in(db, now_ms, PURPOSE, &given, Some(&did))?;
+                    valid_token_in(db, now_ms, PURPOSE, &code, Some(&did))?;
                     db.set_password(
                         &did,
                         &hash,
                         &epoch,
-                        &device_id,
+                        (&device_id, &session),
                         notice.as_deref().map(|id| (id, now_ms)),
                     )?;
                     Ok::<_, XrpcError>(Outcome::Set)
                 })
             })
         })
-        .await;
+        .await?;
+    if matches!(outcome, Outcome::Set) {
+        crate::audit::record_page(&state, "signin.password", &did, &device_id, None, None).await;
+    }
+    Ok(outcome)
+}
+
+/// `POST /account/password`: sets the password when the code is the one
+/// that was mailed. An address has the limit of `resetPassword`, in the
+/// same bucket, and the account has its own.
+async fn set(state: &AppState, owner: Owner<'_>, fields: &Fields) -> Result<Response, OAuthError> {
+    let field = |name: &str| fields.get(name).map_or("", String::as_str);
+    let code = field("code").trim().to_owned();
+    let password = field("password").to_owned();
+    let limits = [
+        (
+            of_route("com.atproto.server.resetPassword-0", 300, 50),
+            Key::Ip,
+            1,
+        ),
+        (ATTEMPTS_ON_AN_ACCOUNT, Key::Text(owner.did), 1),
+    ];
+    let refusal = if consume(state, &limits).is_err() {
+        Some((StatusCode::TOO_MANY_REQUESTS, TOO_MANY))
+    } else if code.is_empty() {
+        Some((StatusCode::BAD_REQUEST, "Enter the code from the mail."))
+    } else {
+        crate::password::check_new(&password, field("passwordConfirm"))
+            .err()
+            .map(|message| (StatusCode::BAD_REQUEST, message))
+    };
+    if let Some((status, message)) = refusal {
+        return render(state, owner, Step::Set, status, &code, Some(message)).await;
+    }
+    // The device gets another session identifier with the change. The
+    // identifier before it is good for no further request.
+    let session = super::new_id(Id::Session);
+    let job = tokio::spawn(change(
+        state.clone(),
+        Change {
+            did: owner.did.to_owned(),
+            device_id: owner.device.id.clone(),
+            code: code.clone(),
+            password,
+            session: session.clone(),
+        },
+    ));
+    let outcome = job
+        .await
+        .map_err(|_| OAuthError::server("the password change did not finish"))?;
     let message = match outcome {
         Ok(Outcome::Set) => {
-            crate::audit::record_page(
-                state,
-                "signin.password",
-                owner.did,
-                &owner.device.id,
-                None,
-                None,
-            )
-            .await;
             return Ok(to(
                 &format!("/account/{}/manage", owner.did),
-                &owner.device.cookies,
+                &device_cookies(state, &owner.device.id, &session),
             ));
         }
         Ok(Outcome::SignedOut) => return Ok(super::account::back(&owner.device.cookies)),

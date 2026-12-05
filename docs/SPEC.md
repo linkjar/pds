@@ -451,7 +451,9 @@ Rate limits apply to proxied requests too.
 
 The two forms that set a password on the account page (§13.6) are not at
 the pin. They spend the points of `server.requestPasswordReset` and of
-`server.resetPassword`, in the same buckets as the two methods.
+`server.resetPassword`, in the same buckets as the two methods. Each also
+has a limiter of its own that is keyed by the account: 5 codes an hour and
+15 a day, and 50 attempts in five minutes.
 
 ### 4.4 Proxying
 
@@ -1597,8 +1599,11 @@ answer 404.
 - The password follows the rule of the sign-up page (§11.4): at least 8
   characters, at most 256 bytes, typed twice. A password that is refused
   does not use up the code. The hash is the one of §5.2.
-- The limits are the ones of a reset (§4.3), in the same buckets: 15 codes
-  an hour and 50 a day for an address, and 50 attempts in five minutes.
+- An address has the limits of a reset (§4.3), in the same buckets: 15
+  codes an hour and 50 a day, and 50 attempts in five minutes. An account
+  has its own, whatever address asks: 5 codes an hour and 15 a day, as
+  the mails an account asks for through the API, and 50 attempts in five
+  minutes.
 - The change does what a password reset does (§5.1), in one transaction:
   it records a credential epoch and ends the legacy sessions, the OAuth
   sessions, the pending authorizations, the client grants, the app
@@ -1607,11 +1612,26 @@ answer 404.
   and nobody recovers it: the sign-in of the device that set the password,
   and the linked identities. The owner can then unlink the last identity
   (§12.5).
+- The device that set the password gets another session identifier in the
+  transaction of the change, and the answer carries its cookie. The
+  identifier before it is good for no further request: the five seconds of
+  §11.3 do not apply. A copy of the cookie is signed out with the other
+  devices.
+- An identity that stays keeps access to the account. Both pages
+  therefore name every linked identity, by its provider and the address
+  the provider asserted, and link to the sign-in methods, where the owner
+  removes one. The pages never show the provider's identifier of the
+  person.
 - The notice `password-set` (§12.6) is written in the transaction of the
-  change, for the address the account has at that moment.
+  change, for the address the account has at that moment. Its mail names
+  the identities that are linked when it goes out, says that they keep
+  access, and gives the address of the account page. After a reset the
+  account has none, and the mail names none.
 - The audit log (§20.1) gets `signin.password.code` when a code is mailed
   and `signin.password` when the password is set, each with the account,
-  the device and the credential kind `page`.
+  the device and the credential kind `page`. The change and its entry run
+  as one task that a closed connection does not end, so a password that
+  changed has its entry.
 
 ## 14. Operations
 

@@ -5,8 +5,11 @@
 //! The second takes the code and the password. Both are one centred
 //! column, as the sign-in page of the account pages.
 
+use std::fmt::Write;
+
 use super::{
-    Kind, SIGN_UP_PASSWORD, Shell, alert, button, document, escape, field, heading, stage,
+    Kind, MethodLine, SIGN_UP_PASSWORD, Shell, alert, button, document, escape, field, heading,
+    stage,
 };
 
 /// What both pages carry.
@@ -20,6 +23,9 @@ pub struct SetPassword<'a> {
     pub handle: &'a str,
     /// Whether the account has a password, which the new one replaces.
     pub has_password: bool,
+    /// The identities that are linked to the account. A new password
+    /// leaves them, and the pages say so.
+    pub linked: &'a [MethodLine],
     /// The code the person typed, after a refusal.
     pub code: &'a str,
     /// What the last action had to say.
@@ -79,6 +85,32 @@ impl SetPassword<'_> {
         )
     }
 
+    /// The identities that keep access after the change, and where the
+    /// owner removes one. Empty for an account without any.
+    fn linked_note(&self) -> String {
+        if self.linked.is_empty() {
+            return String::new();
+        }
+        let mut items = String::new();
+        for method in self.linked {
+            let email = method
+                .email
+                .as_deref()
+                .map_or_else(String::new, |email| format!(" · {}", escape(email)));
+            let _ = write!(
+                items,
+                "<li><strong>{}</strong>{email}</li>",
+                escape(&method.label)
+            );
+        }
+        format!(
+            "<div class=\"lj-card\"><p><strong>These sign-in methods stay linked and keep access to your account.</strong> \
+A new password does not remove them.</p><ul class=\"lj-scopes\">{items}</ul>\
+<p>If you do not recognise one, remove it under <a href=\"/account/{}/manage#methods\">Sign-in methods</a>.</p></div>",
+            escape(self.did)
+        )
+    }
+
     fn back(&self) -> String {
         format!(
             "<a class=\"lj-quiet\" href=\"/account/{}/manage\">Back to your account</a>",
@@ -92,10 +124,11 @@ impl SetPassword<'_> {
 pub fn password_code(shell: Shell<'_>, page: &SetPassword<'_>) -> String {
     let lede = format!("For your account <strong>{}</strong>.", escape(page.handle));
     let panel = format!(
-        "{}{}<p class=\"lj-note\">To confirm it is you, we send a code to the email address of this account. The code works for 15 minutes.</p>{}\
+        "{}{}{}<p class=\"lj-note\">To confirm it is you, we send a code to the email address of this account. The code works for 15 minutes.</p>{}\
 <div class=\"lj-actions\"><a class=\"lj-quiet\" href=\"/account/{}/password?view=code\">I have a code</a>{}</div>",
         heading(page.title(), Some(&lede)),
         alert(page.error),
+        page.linked_note(),
         page.send_code(Kind::Primary, "Email me a code"),
         escape(page.did),
         page.back(),
@@ -110,7 +143,7 @@ pub fn password_set(shell: Shell<'_>, page: &SetPassword<'_>) -> String {
         escape(page.code)
     );
     let panel = format!(
-        "{}{}<form method=\"post\" action=\"/account/password\">{}{}{PASSWORD_FIELDS}\
+        "{}{}{}<form method=\"post\" action=\"/account/password\">{}{}{PASSWORD_FIELDS}\
 <p class=\"lj-note\">This signs you out of your apps and of your other devices, and removes your app passwords. This device stays signed in.</p>\
 <div class=\"lj-actions\">{}</div></form>{}<div class=\"lj-actions\">{}</div>",
         heading(
@@ -118,6 +151,7 @@ pub fn password_set(shell: Shell<'_>, page: &SetPassword<'_>) -> String {
             Some("Enter the code from the mail we sent you, and choose your password.")
         ),
         alert(page.error),
+        page.linked_note(),
         page.hidden(),
         field(
             "code",
@@ -162,6 +196,7 @@ mod tests {
         did: "did:plc:abc",
         handle: "<a>.test",
         has_password: false,
+        linked: &[],
         code: "",
         error: None,
     };
@@ -202,6 +237,47 @@ mod tests {
         };
         assert!(password_code(SHELL, &change).contains("Change your password."));
         assert!(password_set(SHELL, &change).contains(">Change password<span"));
+    }
+
+    /// A new password leaves the linked identities, so both pages name
+    /// each one and say where it is removed.
+    #[test]
+    fn both_pages_name_the_identities_that_keep_access() {
+        let linked = [
+            MethodLine {
+                provider: "google".to_owned(),
+                label: "Google".to_owned(),
+                subject: "g-1".to_owned(),
+                email: Some("a<b>@example.com".to_owned()),
+            },
+            MethodLine {
+                provider: "github".to_owned(),
+                label: "GitHub".to_owned(),
+                subject: "gh-secret-subject".to_owned(),
+                email: None,
+            },
+        ];
+        let with = SetPassword {
+            linked: &linked,
+            ..PAGE
+        };
+        for page in [password_code(SHELL, &with), password_set(SHELL, &with)] {
+            assert!(page.contains(
+                "<strong>These sign-in methods stay linked and keep access to your account.</strong> A new password does not remove them."
+            ));
+            assert!(page.contains(
+                "<ul class=\"lj-scopes\"><li><strong>Google</strong> · a&lt;b&gt;@example.com</li><li><strong>GitHub</strong></li></ul>"
+            ));
+            assert!(page.contains(
+                "remove it under <a href=\"/account/did:plc:abc/manage#methods\">Sign-in methods</a>."
+            ));
+            // The note comes before the form it is about.
+            assert!(page.find("keep access").unwrap() < page.find("<form").unwrap());
+            assert!(!page.contains("gh-secret-subject"));
+        }
+        for page in [password_code(SHELL, &PAGE), password_set(SHELL, &PAGE)] {
+            assert!(!page.contains("keep access") && !page.contains("<ul class=\"lj-scopes\">"));
+        }
     }
 
     /// The script of the sign-up page runs on this page. It stops at the

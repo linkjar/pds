@@ -72,29 +72,17 @@ async fn methods(state: &AppState, did: &str) -> Result<Methods, OAuthError> {
         Ok((db.has_password(&owned)?, db.external_identities(&owned)?))
     })
     .await?;
-    let label = |id: &str| {
-        providers
-            .iter()
-            .find(|provider| provider.id == id)
-            .map(|provider| provider.label)
-    };
     // A provider without credentials signs nobody in, so its identity
     // does not count as a method.
     let usable = identities
         .iter()
-        .filter(|identity| label(&identity.provider).is_some())
-        .count();
-    let linked: Vec<MethodLine> = identities
-        .iter()
-        .map(|identity| MethodLine {
-            label: label(&identity.provider)
-                .unwrap_or(identity.provider.as_str())
-                .to_owned(),
-            provider: identity.provider.clone(),
-            subject: identity.subject.clone(),
-            email: identity.email.clone(),
+        .filter(|identity| {
+            providers
+                .iter()
+                .any(|provider| provider.id == identity.provider)
         })
-        .collect();
+        .count();
+    let linked = method_lines(&providers, &identities);
     let offered = providers
         .iter()
         .filter(|provider| !identities.iter().any(|own| own.provider == provider.id))
@@ -107,6 +95,27 @@ async fn methods(state: &AppState, did: &str) -> Result<Methods, OAuthError> {
         linked,
         offered,
     })
+}
+
+/// The identities of an account as the pages name them: by the label of
+/// the provider, or by its name when the provider has no credentials.
+pub(super) fn method_lines(
+    providers: &[pds_ext::ProviderInfo],
+    identities: &[pds_storage::linkjar::Identity],
+) -> Vec<MethodLine> {
+    identities
+        .iter()
+        .map(|identity| MethodLine {
+            label: providers
+                .iter()
+                .find(|provider| provider.id == identity.provider)
+                .map_or(identity.provider.as_str(), |provider| provider.label)
+                .to_owned(),
+            provider: identity.provider.clone(),
+            subject: identity.subject.clone(),
+            email: identity.email.clone(),
+        })
+        .collect()
 }
 
 async fn home(
